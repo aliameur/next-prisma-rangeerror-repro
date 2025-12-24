@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Next.js + Prisma MSSQL Dev Crash Repro
 
-## Getting Started
+This repository demonstrates a **dev-only crash** in the Next.js App Router when resolving a large Prisma MSSQL query inside a Server Component.
 
-First, run the development server:
+The same query works fine in:
+
+- production (`next build && next start`)
+- API routes
+- standalone Node scripts
+- synthetic large arrays in RSC dev
+
+The issue only appears in the **dev App Router runtime** when Prisma returns ~10k MSSQL rows.
+
+---
+
+## Installation
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## DB
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+docker compose up -d
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Prisma
 
-## Learn More
+```bash
+pnpm prisma:generate
+pnpm prisma:push
+pnpm prisma:seed
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Reproduce the crash
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Run dev:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+pnpm dev
+```
 
-## Deploy on Vercel
+Open:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```
+http://localhost:3000/mssql
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Expected logs
+
+```
+prisma:query SELECT ... FROM [dbo].[Post] ...
+[PAGE] len: 10000
+RangeError: Maximum call stack size exceeded
+at Map.has (<anonymous>)
+at visitAsyncNode (app-page-turbo.runtime.dev.js:25:...)
+at visitAsyncNode (...)
+...
+```
+
+There will be many repeated visitAsyncNode frames, indicating infinite recursion in the dev runtime.
+
+## Observations
+
+- The crash happens after the Prisma query resolves but before any of the data is rendered.
+- Same page works if the query is limited to fewer rows (for example take: 1000).
+- A synthetic Promise that returns 10k plain JS objects of the same shape does not crash.
+- The same Prisma MSSQL query in:
+  - production (next build && next start)
+  - an API route
+  - a standalone Node script \
+    **does not crash**.
